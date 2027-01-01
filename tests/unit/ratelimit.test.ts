@@ -33,6 +33,17 @@ describe('FirestoreRateLimitStore', () => {
 
 describe('rateLimit()', () => {
   beforeEach(() => setRateLimitStore(null))
+  it('denies on lock contention even when failing open, but still fails open on an outage', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failing = (code: number) => new FirestoreRateLimitStore(() => ({
+      collection: () => ({ doc: () => ({}) }),
+      runTransaction: async () => { throw Object.assign(new Error('x'), { code }) },
+    }) as never)
+    setRateLimitStore(failing(10)) // ABORTED: Transaction lock timeout
+    expect((await rateLimit('k', 5, 60, { failOpen: true })).allowed).toBe(false)
+    setRateLimitStore(failing(14)) // UNAVAILABLE
+    expect((await rateLimit('k', 5, 60, { failOpen: true })).allowed).toBe(true)
+  })
   it('fails closed by default and open when asked', async () => {
     setRateLimitStore({ hit: async () => { throw new Error('down') } })
     vi.spyOn(console, 'error').mockImplementation(() => {})
