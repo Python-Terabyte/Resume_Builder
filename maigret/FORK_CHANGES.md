@@ -30,3 +30,11 @@ in reports, and the OpenAI-compatible API when `--ai` is used.
 - `Installer.bat` and the READMEs install this copy, not upstream's PyPI package.
 - `.gitignore` no longer hides `settings.json`, `ai_prompt.txt` and
   `example.ipynb`, which the project needs.
+
+## Added
+
+- Background scans: `POST /api/scan` with `background=1`, then poll
+  `GET /api/scan/<id>/events?after=N`. They run without an open connection, at
+  most three at a time, and finished ones survive a restart.
+- The live scan's `done` event lists the report files, for the BrandFox
+  `/username-search` page.

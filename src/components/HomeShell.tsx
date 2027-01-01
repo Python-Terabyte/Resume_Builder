@@ -52,7 +52,7 @@ export default function HomeShell() {
 }
 
 /* ── colour tokens ──────────────────────────────────────────────────────────── */
-const C = {
+export const C = {
   matteDeep:    '#070809',
   matteCard:    '#0F0C08',
   matteCardMid: '#191208',
@@ -80,6 +80,7 @@ export function WorkspaceDashboard() {
   const [reportCount, setReportCount] = useState<number | null>(null)
   const [resumeLastUpdated, setResumeLastUpdated] = useState<string | null>(null)
   const [reportLastUpdated, setReportLastUpdated] = useState<string | null>(null)
+  const [canSearch, setCanSearch] = useState(false)
   const [showUserMenu, setShowUserMenu] = useState(false)
   const firstName = user?.name?.split(' ')[0] ?? null
 
@@ -101,6 +102,11 @@ export function WorkspaceDashboard() {
         setReportLastUpdated(list[0]?.updatedAt ?? null)
       })
       .catch(() => setReportCount(0))
+
+    fetch('/api/username-search')
+      .then(r => r.ok ? r.json() : null)
+      .then(d => setCanSearch(d?.enabled === true))
+      .catch(() => {})
   }, [])
 
   function formatRelative(ts: string | null) {
@@ -283,6 +289,37 @@ export function WorkspaceDashboard() {
               </button>
             </div>
           </div>
+
+          {/* Username Search card (only for users allowed to search) */}
+          {canSearch && (
+            <div className="flex flex-col rounded-2xl p-6 transition-all duration-200 sm:col-span-2"
+              style={{ background: C.matteCard, border: `1px solid ${C.chocBorder}`, borderTop: `3px solid ${C.gold}` }}
+            >
+              <div className="mb-4 flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl"
+                  style={{ background: 'rgba(201,168,76,.12)', border: `1px solid ${C.goldBorder}` }}
+                >
+                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ color: C.gold }}>
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                  </svg>
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-white">Username Search</h2>
+                  <p className="text-xs" style={{ color: C.textMuted }}>Find public accounts</p>
+                </div>
+              </div>
+              <p className="mb-5 text-sm leading-relaxed" style={{ color: C.textMuted }}>
+                See which sites have an account with a username, then download the results as PDF, CSV, JSON, or a connections graph.
+              </p>
+              <button
+                onClick={() => router.push('/username-search')}
+                className="rounded-lg py-2.5 text-sm font-semibold text-white transition hover:brightness-110"
+                style={{ background: `linear-gradient(135deg, ${C.chocMid} 0%, ${C.gold} 100%)` }}
+              >
+                Open Username Search
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Quick create row */}

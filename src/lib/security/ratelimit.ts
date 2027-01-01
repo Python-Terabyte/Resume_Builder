@@ -38,6 +38,9 @@ export class MemoryRateLimitStore implements RateLimitStore {
   }
 }
 
+/** gRPC status of a transaction that lost the fight for its document lock. */
+const GRPC_ABORTED = 10
+
 type DbGetter = () => FirebaseFirestore.Firestore
 
 export class FirestoreRateLimitStore implements RateLimitStore {
@@ -46,7 +49,7 @@ export class FirestoreRateLimitStore implements RateLimitStore {
   async hit(key: string, limit: number, windowMs: number): Promise<RateLimitResult> {
     const db = this.db()
     const ref = db.collection(this.collection).doc(hmacHex('ratelimit', key))
-    return db.runTransaction(async (tx) => {
+    const count = db.runTransaction(async (tx): Promise<RateLimitResult> => {
       const now = Date.now()
       const snap = await tx.get(ref)
       const data = snap.data() as { count: number; windowStart: number } | undefined
@@ -59,6 +62,12 @@ export class FirestoreRateLimitStore implements RateLimitStore {
       }
       tx.update(ref, { count: data.count + 1 })
       return { allowed: true, limit, remaining: limit - data.count - 1, resetAt: data.windowStart + windowMs }
+    })
+    // Lock contention means a flood on this very key, not an outage: deny it here. Thrown, it would
+    // reach `failOpen` callers (sign-in) as a store error and let the whole flood through.
+    return count.catch((err) => {
+      if (err?.code !== GRPC_ABORTED) throw err
+      return { allowed: false, limit, remaining: 0, resetAt: Date.now() + 1000 }
     })
   }
 }

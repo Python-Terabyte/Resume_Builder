@@ -18,13 +18,21 @@ describe.skipIf(!enabled)('FirestoreRateLimitStore on the Firestore emulator', (
     for (const a of getApps()) if (a.name === 'rl-test') await deleteApp(a)
   })
 
-  it('is atomic under concurrency: exactly `limit` of N parallel hits are allowed', async () => {
+  it('is atomic under concurrency: a burst never gets more than the limit', async () => {
     const s = store()
-    // One key for all hits: building it inside the callback gives a new counter every millisecond.
     const key = `concurrent-${Date.now()}`
-    const results = await Promise.all(Array.from({ length: 25 }, () => s.hit(key, 5, 60_000)))
-    expect(results.filter((r) => r.allowed)).toHaveLength(5)
-  }, 30_000) // the hits queue on one document lock: 3-8 s on the emulator
+    const hit = () => s.hit(key, 5, 600_000)
+    const allowed = (rs: { allowed: boolean }[]) => rs.filter((r) => r.allowed).length
+
+    const burst = allowed(await Promise.all(Array.from({ length: 25 }, hit)))
+    expect(burst).toBeLessThanOrEqual(5)
+
+    // On a slow machine some hits lose the lock and are denied early. What is left of the limit must
+    // still be there, and no more: that proves every allowed hit was counted exactly once.
+    const after = []
+    for (let i = 0; i < 6; i++) after.push(await hit())
+    expect(burst + allowed(after)).toBe(5)
+  }, 90_000)
 
   it('starts a new window after expiry', async () => {
     const s = store()
