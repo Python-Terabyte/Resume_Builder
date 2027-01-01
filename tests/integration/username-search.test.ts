@@ -1,14 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
-const h = vi.hoisted(() => ({ session: vi.fn(), verified: true, fetch: vi.fn() }))
+const h = vi.hoisted(() => ({ session: vi.fn(), verified: true, fetch: vi.fn(), db: null as unknown, emails: {} as Record<string, string> }))
 vi.mock('next-auth', () => ({ getServerSession: h.session }))
 vi.mock('@/lib/auth-options', () => ({ authOptions: {} }))
 vi.mock('@/lib/firebase-admin', () => ({
-  adminDb: () => { throw new Error('no db') },
-  adminAuth: () => ({ getUser: async () => ({ emailVerified: h.verified }) }),
+  adminDb: () => { if (!h.db) throw new Error('no db'); return h.db },
+  adminAuth: () => ({ getUser: async (uid: string) => ({ email: h.emails[uid], emailVerified: h.verified }) }),
 }))
 
+import { FakeFirestore } from '../helpers/fake-firestore'
+import { POST as admin } from '@/app/api/admin/search-users/route'
 import { MemoryRateLimitStore, setRateLimitStore } from '@/lib/security/ratelimit'
 import { openJob, signJob } from '@/lib/username-search'
 import { GET, POST } from '@/app/api/username-search/route'
@@ -24,7 +26,9 @@ const calls = () => h.fetch.mock.calls.map((c) => String(c[0]))
 beforeEach(() => {
   vi.stubEnv('NODE_ENV', 'production')
   vi.stubEnv('MAIGRET_URL', 'http://maigret.test/')
-  vi.stubEnv('MAIGRET_ALLOWED_EMAILS', 'Owner@Example.com, other@example.com')
+  vi.stubEnv('ADMIN_EMAIL', 'Owner@Example.com')
+  h.db = new FakeFirestore()
+  h.emails = { u1: 'owner@example.com', u2: 'friend@example.com' }
   vi.stubEnv('MAIGRET_WEB_PASSWORD', 'pw')
   vi.stubGlobal('fetch', h.fetch)
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -41,21 +45,47 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals() })
 
 describe('access', () => {
-  it('lets in listed, verified emails only', async () => {
-    expect(await enabled()).toBe(true)
-    h.verified = false
+  const as = (id: string) => h.session.mockResolvedValue({ user: { id, email: h.emails[id] } })
+  const manage = async (body: unknown) => { const r = await admin(req(body)); return { status: r.status, ...(await r.json()) } }
+
+  it('the admin gives and takes away access, effective at once', async () => {
+    as('u2')
     expect(await enabled()).toBe(false)
-    h.verified = true
-    h.session.mockResolvedValue({ user: { id: 'u2', email: 'stranger@example.com' } })
-    expect(await enabled()).toBe(false)
-    h.session.mockResolvedValue(null)
+    as('u1')
+    const added = await manage({ action: 'add', email: ' Friend@Example.com ' })
+    expect(added.users).toEqual([{ email: 'friend@example.com', addedAt: expect.any(Number) }])
+    as('u2')
+    expect(await (await GET()).json()).toEqual({ enabled: true, admin: false })
+    as('u1')
+    expect((await manage({ action: 'remove', email: 'friend@example.com' })).users).toEqual([])
+    as('u2')
     expect(await enabled()).toBe(false)
   })
-  it('is closed in production when no one is listed, open to signed-in users in development', async () => {
-    vi.stubEnv('MAIGRET_ALLOWED_EMAILS', '')
+  it('only the admin can manage the list, also when others have search access', async () => {
+    as('u1')
+    await manage({ action: 'add', email: 'friend@example.com' })
+    as('u2')
+    for (const action of ['list', 'add', 'remove']) expect((await manage({ action, email: 'x@example.com' })).status).toBe(403)
+    h.session.mockResolvedValue(null)
+    expect((await manage({ action: 'list' })).status).toBe(403)
+  })
+  it('trusts the verified Firebase email, not the session', async () => {
+    h.session.mockResolvedValue({ user: { id: 'u2', email: 'owner@example.com' } })
+    expect((await manage({ action: 'list' })).status).toBe(403)
+    as('u1')
+    h.verified = false
+    expect(await (await GET()).json()).toEqual({ enabled: false, admin: false })
+    expect((await manage({ action: 'list' })).status).toBe(403)
+  })
+  it('has no admin when ADMIN_EMAIL is empty, and denies when the list cannot be read', async () => {
+    vi.stubEnv('ADMIN_EMAIL', '')
+    expect((await manage({ action: 'list' })).status).toBe(403)
+    h.db = null
     expect(await enabled()).toBe(false)
-    vi.stubEnv('NODE_ENV', 'development')
-    expect(await enabled()).toBe(true)
+  })
+  it('rejects bad input', async () => {
+    expect((await manage({ action: 'add', email: 'nope' })).status).toBe(400)
+    expect((await manage({ action: 'drop' })).status).toBe(400)
   })
   it('guards every route', async () => {
     h.session.mockResolvedValue(null)

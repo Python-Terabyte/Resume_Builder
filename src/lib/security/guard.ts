@@ -38,6 +38,16 @@ export async function isEmailVerified(uid: string): Promise<boolean> {
   }
 }
 
+/** The user's current email from Firebase, lower-cased, or null if it is missing or not verified. */
+export async function verifiedEmail(uid: string): Promise<string | null> {
+  try {
+    const user = await adminAuth().getUser(uid)
+    return user.emailVerified === true && user.email ? user.email.toLowerCase() : null
+  } catch {
+    return null
+  }
+}
+
 export type JsonBodyResult<T> = { ok: true; data: T } | { ok: false; res: NextResponse }
 
 /** Reads and parses a JSON object body with a hard size cap. Never throws. */

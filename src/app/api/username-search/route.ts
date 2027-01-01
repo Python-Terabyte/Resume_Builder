@@ -1,14 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { enforceRateLimits, jsonError, readJsonBody } from '@/lib/security/guard'
-import { BusyError, getSearchUser, signJob, startScan } from '@/lib/username-search'
+import { getAccess } from '@/lib/search-access'
+import { baseUrl, BusyError, getSearchUser, signJob, startScan } from '@/lib/username-search'
 
 export const dynamic = 'force-dynamic'
 
 const MAX_USERNAMES = 5
 
-/** Tells the home screen whether to show the search card. */
+/** Tells the home screen whether to show the search card and the admin link. */
 export async function GET() {
-  return NextResponse.json({ enabled: (await getSearchUser()) !== null }, { headers: { 'Cache-Control': 'no-store' } })
+  const access = await getAccess()
+  const enabled = baseUrl() !== null && access?.search === true
+  return NextResponse.json({ enabled, admin: access?.admin === true }, { headers: { 'Cache-Control': 'no-store' } })
 }
 
 /** Starts a background scan and returns its signed job id; the page then polls ./events. */

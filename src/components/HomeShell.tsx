@@ -81,6 +81,7 @@ export function WorkspaceDashboard() {
   const [resumeLastUpdated, setResumeLastUpdated] = useState<string | null>(null)
   const [reportLastUpdated, setReportLastUpdated] = useState<string | null>(null)
   const [canSearch, setCanSearch] = useState(false)
+  const [isAdmin, setIsAdmin] = useState(false)
   const [showUserMenu, setShowUserMenu] = useState(false)
   const firstName = user?.name?.split(' ')[0] ?? null
 
@@ -105,7 +106,7 @@ export function WorkspaceDashboard() {
 
     fetch('/api/username-search')
       .then(r => r.ok ? r.json() : null)
-      .then(d => setCanSearch(d?.enabled === true))
+      .then(d => { setCanSearch(d?.enabled === true); setIsAdmin(d?.admin === true) })
       .catch(() => {})
   }, [])
 
@@ -161,6 +162,14 @@ export function WorkspaceDashboard() {
                   </div>
                   {user?.email && <div className="truncate text-xs" style={{ color: C.textMuted }}>{user.email}</div>}
                 </div>
+                {isAdmin && (
+                  <Link href="/admin" className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm transition hover:bg-white/5" style={{ color: C.text }}>
+                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.6-4A12 12 0 0112 3a12 12 0 01-8.6 3A12 12 0 003 9c0 5.6 3.8 10.3 9 11.6 5.2-1.3 9-6 9-11.6 0-1-.1-2-.4-3z" />
+                    </svg>
+                    Admin
+                  </Link>
+                )}
                 <button
                   onClick={() => { setShowUserMenu(false); signOut() }}
                   className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm transition hover:bg-white/5"

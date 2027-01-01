@@ -228,9 +228,9 @@ Each template in `src/components/templates/` accepts `TemplateProps` from `share
 - `/username-search` → `components/UsernameSearch.tsx`; card on the `/workspace` dashboard, shown only if `GET /api/username-search` says `enabled`
 - `lib/username-search.ts` is the only code that calls the maigret service (Python, `maigret/`, started with `npm run maigret`)
 - Searches run in the background in maigret; the page polls `POST /api/username-search/events`, so no request is long (Vercel time limits). Keep it that way
-- Production access: verified emails in `MAIGRET_ALLOWED_EMAILS` only; empty = nobody. Job ids are signed per user
+- Access (`lib/search-access.ts`): `ADMIN_EMAIL` plus the emails the admin adds on `/admin` (Firestore `searchUsers`, no redeploy); verified emails only, checked on every request. Job ids are signed per user
 - Reports are always served as downloads, by POST, so scraped HTML never runs on our origin and the PWA does not cache it
-- Env: `MAIGRET_URL`, `MAIGRET_ALLOWED_EMAILS`, `MAIGRET_WEB_PASSWORD`
+- Env: `ADMIN_EMAIL`, `MAIGRET_URL`, `MAIGRET_WEB_PASSWORD`
 
 ---
 

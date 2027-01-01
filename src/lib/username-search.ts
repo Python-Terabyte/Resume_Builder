@@ -2,28 +2,22 @@
  * Server-side client for the maigret service (see maigret/). The browser only talks to BrandFox;
  * every call to maigret goes through these helpers.
  */
-import { getSessionUser, isEmailVerified, type SessionUser } from '@/lib/security/guard'
+import type { SessionUser } from '@/lib/security/guard'
+import { getAccess } from '@/lib/search-access'
 import { hmacHex, safeEqual } from '@/lib/security/crypto'
 
 const isProd = () => process.env.NODE_ENV === 'production'
 
-function baseUrl(): string | null {
+export function baseUrl(): string | null {
   const url = process.env.MAIGRET_URL || (isProd() ? '' : 'http://127.0.0.1:5000')
   return url.replace(/\/+$/, '') || null
 }
 
-/**
- * The signed-in user if they may search, else null. Anyone can sign up for BrandFox, so in
- * production only verified emails listed in MAIGRET_ALLOWED_EMAILS are let in. In development an
- * empty list lets every signed-in user in.
- */
+/** The signed-in user if they may search (see search-access.ts) and maigret is configured, else null. */
 export async function getSearchUser(): Promise<SessionUser | null> {
-  const user = await getSessionUser()
-  if (!user || !baseUrl()) return null
-  const allowed = (process.env.MAIGRET_ALLOWED_EMAILS ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean)
-  if (allowed.length === 0) return isProd() ? null : user
-  if (!user.email || !allowed.includes(user.email.toLowerCase())) return null
-  return (await isEmailVerified(user.uid)) ? user : null
+  if (!baseUrl()) return null
+  const access = await getAccess()
+  return access?.search ? access.user : null
 }
 
 /** Ties a scan to the user who started it, so a leaked id is useless to anyone else. */

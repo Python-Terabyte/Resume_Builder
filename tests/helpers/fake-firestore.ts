@@ -24,6 +24,10 @@ class FakeCollection {
   doc(id: string) {
     return new FakeDocRef(this.db, `${this.path}/${id}`, id)
   }
+  async get() {
+    const docs = [...this.db.store].filter(([p]) => p.startsWith(`${this.path}/`)).map(([, data]) => ({ data: () => ({ ...data }) }))
+    return { docs }
+  }
 }
 
 export class FakeDocRef {
