@@ -20,9 +20,11 @@ describe.skipIf(!enabled)('FirestoreRateLimitStore on the Firestore emulator', (
 
   it('is atomic under concurrency: exactly `limit` of N parallel hits are allowed', async () => {
     const s = store()
-    const results = await Promise.all(Array.from({ length: 25 }, () => s.hit(`concurrent-${Date.now()}`, 5, 60_000)))
+    // One key for all hits: building it inside the callback gives a new counter every millisecond.
+    const key = `concurrent-${Date.now()}`
+    const results = await Promise.all(Array.from({ length: 25 }, () => s.hit(key, 5, 60_000)))
     expect(results.filter((r) => r.allowed)).toHaveLength(5)
-  })
+  }, 30_000) // the hits queue on one document lock: 3-8 s on the emulator
 
   it('starts a new window after expiry', async () => {
     const s = store()
