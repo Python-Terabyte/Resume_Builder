@@ -859,6 +859,10 @@ def scan_start():
             return {'error': 'Too many scans are running'}, 429
 
     options = parse_search_options(request.form)
+    sites = [s for s in request.form.getlist('sites') if s.strip()]
+    if sites:
+        # Exactly these sites (and their mirrors), whatever the saved filters say.
+        options.update(site_list=sites, tags=[], excluded_tags=[], all_sites=True)
     job_id = start_live_job(usernames, options, background=background)
     return {'job_id': job_id}
 

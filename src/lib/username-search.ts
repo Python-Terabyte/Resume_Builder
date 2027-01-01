@@ -8,9 +8,11 @@ import { hmacHex, safeEqual } from '@/lib/security/crypto'
 
 const isProd = () => process.env.NODE_ENV === 'production'
 
+/** Forgives what goes wrong when the address is pasted by hand: spaces, a final slash, no https://. */
 export function baseUrl(): string | null {
-  const url = process.env.MAIGRET_URL || (isProd() ? '' : 'http://127.0.0.1:5000')
-  return url.replace(/\/+$/, '') || null
+  const url = (process.env.MAIGRET_URL?.trim() || (isProd() ? '' : 'http://127.0.0.1:5000')).replace(/\/+$/, '')
+  if (!url) return null
+  return /^https?:\/\//i.test(url) ? url : `https://${url}`
 }
 
 /** The signed-in user if they may search (see search-access.ts) and maigret is configured, else null. */
@@ -40,21 +42,25 @@ function request(path: string, init: RequestInit = {}): Promise<Response> {
   const base = baseUrl()
   if (!base) throw new Error('MAIGRET_URL is not set')
   const headers = new Headers(init.headers)
-  const password = process.env.MAIGRET_WEB_PASSWORD
+  const password = process.env.MAIGRET_WEB_PASSWORD?.trim()
   if (password) headers.set('Authorization', `Basic ${Buffer.from(`brandfox:${password}`).toString('base64')}`)
   return fetch(`${base}${path}`, { ...init, headers, cache: 'no-store', redirect: 'manual' })
 }
 
+/** The service answered, but the setup is wrong. The message is safe to show. */
+export class SetupError extends Error {}
+
 /** maigret's POST routes need its CSRF token and the session cookie that goes with it. */
-async function post(path: string, form: Record<string, string> = {}): Promise<Response> {
+async function post(path: string, form: [string, string][] = []): Promise<Response> {
   const page = await request('/', { signal: AbortSignal.timeout(15_000) })
   const token = /name="csrf_token" value="([^"]+)"/.exec(await page.text())?.[1]
-  if (!page.ok || !token) throw new Error(`unexpected reply from maigret (HTTP ${page.status})`)
+  if (page.status === 401) throw new SetupError('The search service refused the password. MAIGRET_WEB_PASSWORD must be the same in Vercel and on the search server.')
+  if (!page.ok || !token) throw new SetupError(`The address in MAIGRET_URL did not answer like the search service (HTTP ${page.status}).`)
   const cookie = page.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
   return request(path, {
     method: 'POST',
     headers: { Cookie: cookie },
-    body: new URLSearchParams({ ...form, csrf_token: token }),
+    body: new URLSearchParams([...form, ['csrf_token', token]]),
     signal: AbortSignal.timeout(15_000),
   })
 }
@@ -62,8 +68,12 @@ async function post(path: string, form: Record<string, string> = {}): Promise<Re
 /** maigret already runs as many searches as it allows. */
 export class BusyError extends Error {}
 
-export async function startScan(usernames: string[], allSites: boolean): Promise<string> {
-  const res = await post('/api/scan', { usernames: usernames.join(' '), background: '1', ...(allSites ? { mode: 'full' } : {}) })
+/** Searches the popular sites, all sites, or only the given ones (maigret's names). */
+export async function startScan(usernames: string[], scope: 'popular' | 'all' | string[]): Promise<string> {
+  const form: [string, string][] = [['usernames', usernames.join(' ')], ['background', '1']]
+  if (scope === 'all') form.push(['mode', 'full'])
+  else if (scope !== 'popular') form.push(...scope.map((s): [string, string] => ['sites', s]))
+  const res = await post('/api/scan', form)
   if (res.status === 429) throw new BusyError('busy')
   if (!res.ok) throw new Error(`scan refused (HTTP ${res.status})`)
   return ((await res.json()) as { job_id: string }).job_id

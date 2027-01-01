@@ -104,10 +104,31 @@ describe('search', () => {
     expect(init.headers.get('cookie')).toBe('session=s')
     expect(init.headers.get('authorization')).toMatch(/^Basic /)
   })
+  it('searches only the chosen sites, and only known ones', async () => {
+    expect((await POST(req({ usernames: 'a', sites: ['GitHub', 'DEV Community', 'GitHub'] }))).status).toBe(200)
+    const [, init] = h.fetch.mock.calls.find((c) => String(c[0]).endsWith('/api/scan'))!
+    expect(init.body.getAll('sites')).toEqual(['GitHub', 'DEV Community'])
+    for (const sites of [[], ['Nope'], 'GitHub', [1], null]) expect((await POST(req({ usernames: 'a', sites }))).status).toBe(400)
+  })
   it('rejects empty, too many and too long names, and rate limits', async () => {
     for (const usernames of ['', 'a b c d e f', 'x'.repeat(101), 7]) expect((await POST(req({ usernames }))).status).toBe(400)
     for (let i = 0; i < 5; i++) expect((await POST(req({ usernames: 'a' }))).status).toBe(200)
     expect((await POST(req({ usernames: 'a' }))).status).toBe(429)
+  })
+  it('accepts an address and password pasted with spaces or without https://', async () => {
+    vi.stubEnv('MAIGRET_URL', ' maigret.test/ ')
+    vi.stubEnv('MAIGRET_WEB_PASSWORD', ' pw\n')
+    expect((await POST(req({ usernames: 'a' }))).status).toBe(200)
+    expect(calls()).toEqual(['https://maigret.test/', 'https://maigret.test/api/scan'])
+    expect(h.fetch.mock.calls[0]![1].headers.get('authorization')).toBe(`Basic ${btoa('brandfox:pw')}`)
+  })
+  it('says when the password or the address is wrong', async () => {
+    for (const [status, text] of [[401, 'password'], [404, 'MAIGRET_URL'], [200, 'MAIGRET_URL']] as const) {
+      h.fetch.mockResolvedValueOnce(new Response('x', { status }))
+      const res = await POST(req({ usernames: 'a' }))
+      expect(res.status).toBe(503)
+      expect((await res.json()).error).toContain(text)
+    }
   })
   it('reports an unreachable service', async () => {
     h.fetch.mockRejectedValue(new Error('ECONNREFUSED'))

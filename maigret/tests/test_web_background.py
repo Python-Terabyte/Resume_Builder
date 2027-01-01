@@ -81,6 +81,24 @@ def test_limit_and_stop(client, web_app, monkeypatch):  # noqa: F811
     wait_until(lambda: not web.live_jobs)
 
 
+def test_scan_of_chosen_sites_ignores_saved_filters(
+    client, web_app, monkeypatch  # noqa: F811
+):
+    seen = []
+    monkeypatch.setattr(
+        web, 'start_live_job', lambda u, options, background: seen.append(options)
+    )
+    monkeypatch.setattr(
+        web, 'load_settings', lambda: {**web.DEFAULT_SETTINGS, 'tags': ['coding']}
+    )
+    data = {'usernames': 'alice', 'background': '1'}
+    client.post('/api/scan', data={**data, 'sites': ['GitHub', 'DEV Community']})
+    client.post('/api/scan', data=data)
+    assert seen[0]['site_list'] == ['GitHub', 'DEV Community']
+    assert seen[0]['tags'] == []
+    assert seen[1]['site_list'] == [] and seen[1]['tags'] == ['coding']
+
+
 def test_events_come_in_pages():
     log = web.EventLog()
     for n in range(web.EVENTS_PAGE + 1):

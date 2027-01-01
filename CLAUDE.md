@@ -229,6 +229,8 @@ Each template in `src/components/templates/` accepts `TemplateProps` from `share
 - `lib/username-search.ts` is the only code that calls the maigret service (Python, `maigret/`, started with `npm run maigret`)
 - Searches run in the background in maigret; the page polls `POST /api/username-search/events`, so no request is long (Vercel time limits). Keep it that way
 - Access (`lib/search-access.ts`): `ADMIN_EMAIL` plus the emails the admin adds on `/admin` (Firestore `searchUsers`, no redeploy); verified emails only, checked on every request. Job ids are signed per user
+- "Choose sites" filter: groups in `lib/search-sites.ts` (maigret's site names, checked by a test), sent to maigret as `sites`. No groups for sensitive topics (dating, adult, health, religion)
+- Search by name: `lib/people-search.ts` + `POST /api/username-search/people`, only through the sites' public search APIs (Bluesky, Mastodon, GitHub); people who opted out of discovery are left out. Sites without such an API get a link to their own search, no scraping. Filters (`lib/people-filter.ts`) use only what people state themselves: never infer gender, age or ethnicity, and no ethnicity filter
 - Reports are always served as downloads, by POST, so scraped HTML never runs on our origin and the PWA does not cache it
 - Env: `ADMIN_EMAIL`, `MAIGRET_URL`, `MAIGRET_WEB_PASSWORD`
 

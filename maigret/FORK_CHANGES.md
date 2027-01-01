@@ -33,6 +33,7 @@ in reports, and the OpenAI-compatible API when `--ai` is used.
 
 ## Added
 
+- `POST /api/scan` takes `sites` (repeatable) to check only the named sites.
 - Background scans: `POST /api/scan` with `background=1`, then poll
   `GET /api/scan/<id>/events?after=N`. They run without an open connection, at
   most three at a time, and finished ones survive a restart.

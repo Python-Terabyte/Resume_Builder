@@ -7,6 +7,8 @@ import { useRouter } from 'next/navigation'
 import { SessionProvider } from 'next-auth/react'
 import { AuthProvider, useAuth } from '@/lib/AuthContext'
 import { C } from '@/components/HomeShell'
+import SitePicker, { usePickedSites } from '@/components/SitePicker'
+import PeopleSearch, { Avatar } from '@/components/PeopleSearch'
 
 interface Found { username: string; site: string; url: string; ids: Record<string, string | number> }
 interface ReportFiles { username: string; files: string[] }
@@ -20,7 +22,10 @@ type ScanEvent =
 
 const gold = { background: `linear-gradient(135deg, ${C.chocMid} 0%, ${C.gold} 100%)` }
 const card = { background: C.matteCard, border: `1px solid ${C.chocBorder}` }
-const HIDDEN_DETAILS = /image|photo|avatar|url|^uid$|_id$/i
+const HIDDEN_DETAILS = /image|photo|avatar|url|^uid$|_id$|^bio$/i
+
+/** Facts about the person come before things like follower counts. */
+const MAIN_DETAILS = /^(fullname|name|gender|sex|pronouns|age|birth.*|location|city|country|occupation|job.*|company)$/i
 
 /** The latest search of this browser, so it can be picked up again after leaving the page. */
 const JOB_KEY = 'usernameSearchJob'
@@ -34,8 +39,10 @@ const postJson = (path: string, body: unknown, signal?: AbortSignal) =>
 const isWebUrl = (u: string) => /^https?:\/\//i.test(u)
 
 function SearchPage() {
+  const [mode, setMode] = useState<'username' | 'name'>('username')
   const [query, setQuery] = useState('')
-  const [allSites, setAllSites] = useState(false)
+  const [scope, setScope] = useState<'popular' | 'all' | 'pick'>('popular')
+  const [picked, setPicked] = usePickedSites()
   const [running, setRunning] = useState(false)
   const [reporting, setReporting] = useState(false)
   const [reconnecting, setReconnecting] = useState(false)
@@ -65,10 +72,10 @@ function SearchPage() {
 
   async function search(e: React.FormEvent) {
     e.preventDefault()
-    if (running || !query.trim()) return
+    if (!canSearch) return
     const signal = reset()
     try {
-      const res = await postJson('', { usernames: query, allSites }, signal)
+      const res = await postJson('', { usernames: query, allSites: scope === 'all', ...(scope === 'pick' ? { sites: picked } : {}) }, signal)
       const data = await res.json().catch(() => null)
       if (!res.ok || !data?.job) throw new Error(data?.error ?? 'The search could not be started.')
       localStorage.setItem(JOB_KEY, data.job)
@@ -143,6 +150,8 @@ function SearchPage() {
     setTimeout(() => URL.revokeObjectURL(url), 10_000)
   }
 
+  const canSearch = !running && query.trim() !== '' && (scope !== 'pick' || picked.length > 0)
+
   // Sites that do not allow this kind of username are skipped, so a finished search can check fewer than planned.
   const percent = finished === 'done' ? 100 : progress.total ? Math.min(100, Math.round((progress.checked / progress.total) * 100)) : 0
 
@@ -163,10 +172,23 @@ function SearchPage() {
       <main className="relative z-10 mx-auto w-full max-w-4xl flex-1 px-4 py-10 sm:px-6 sm:py-14">
         <div className="mb-8 text-center">
           <div className="mb-2 text-xs font-semibold uppercase tracking-widest" style={{ color: C.oceanLight }}>Username Search</div>
-          <h1 className="text-2xl font-bold text-white sm:text-3xl">Find accounts by username</h1>
+          <h1 className="text-2xl font-bold text-white sm:text-3xl">Find accounts by {mode}</h1>
           <p className="mt-2 text-sm" style={{ color: C.text }}>Checks public profile pages. Use it only for lawful purposes.</p>
         </div>
 
+        <div className="mb-5 flex justify-center gap-2">
+          {(['username', 'name'] as const).map(m => (
+            <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
+              className="rounded-full border px-5 py-2 text-sm font-semibold transition hover:brightness-125"
+              style={mode === m ? { ...gold, borderColor: C.gold, color: '#fff' } : { borderColor: C.goldBorder, color: C.goldLight }}>
+              By {m}
+            </button>
+          ))}
+        </div>
+
+        {/* Both stay mounted, so switching keeps the results and a running search. */}
+        <div hidden={mode !== 'name'}><PeopleSearch /></div>
+        <div hidden={mode !== 'username'}>
         <form onSubmit={search} className="rounded-2xl p-5 sm:p-6" style={{ ...card, borderTop: `3px solid ${C.gold}` }}>
           <label htmlFor="usernames" className="mb-2 block text-sm font-semibold text-white">Username</label>
           <div className="flex flex-col gap-3 sm:flex-row">
@@ -183,7 +205,7 @@ function SearchPage() {
                 {stopping ? 'Stopping…' : 'Stop'}
               </button>
             ) : (
-              <button type="submit" disabled={!query.trim()} className="rounded-lg px-6 py-2.5 text-sm font-semibold text-white transition hover:brightness-110 disabled:opacity-50" style={gold}>
+              <button type="submit" disabled={!canSearch} className="rounded-lg px-6 py-2.5 text-sm font-semibold text-white transition hover:brightness-110 disabled:opacity-50" style={gold}>
                 Search
               </button>
             )}
@@ -191,14 +213,19 @@ function SearchPage() {
           <fieldset disabled={running} className="mt-4 flex flex-col gap-2 text-sm sm:flex-row sm:gap-6">
             <legend className="sr-only">Sites to check</legend>
             <label className="flex cursor-pointer items-center gap-2">
-              <input type="radio" name="scope" checked={!allSites} onChange={() => setAllSites(false)} className="accent-[#C9A84C]" />
+              <input type="radio" name="scope" checked={scope === 'popular'} onChange={() => setScope('popular')} className="accent-[#C9A84C]" />
               Popular sites (faster)
             </label>
             <label className="flex cursor-pointer items-center gap-2">
-              <input type="radio" name="scope" checked={allSites} onChange={() => setAllSites(true)} className="accent-[#C9A84C]" />
+              <input type="radio" name="scope" checked={scope === 'all'} onChange={() => setScope('all')} className="accent-[#C9A84C]" />
               All sites, 30,000+ (about 15–20 minutes)
             </label>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="radio" name="scope" checked={scope === 'pick'} onChange={() => setScope('pick')} className="accent-[#C9A84C]" />
+              Choose sites{picked.length > 0 && ` (${picked.length})`}
+            </label>
           </fieldset>
+          {scope === 'pick' && <SitePicker picked={picked} onChange={setPicked} disabled={running} />}
         </form>
 
         {error && (
@@ -249,18 +276,25 @@ function SearchPage() {
             </h2>
             {found.length === 0 && finished && (
               <p className="text-sm">
-                {finished === 'stopped' ? 'Stopped before any account was found.' : `No accounts found. Check the spelling${allSites ? '' : ', or search all sites'}.`}
+                {finished === 'stopped' ? 'Stopped before any account was found.' : `No accounts found. Check the spelling${scope === 'all' ? '' : ', or search more sites'}.`}
               </p>
             )}
             <ul className="grid gap-3 sm:grid-cols-2">
               {found.map((f, i) => {
-                const details = Object.entries(f.ids ?? {}).filter(([k, v]) => v !== '' && !HIDDEN_DETAILS.test(k)).slice(0, 6)
+                const details = Object.entries(f.ids ?? {}).filter(([k, v]) => v !== '' && !HIDDEN_DETAILS.test(k))
+                  .sort(([a], [b]) => Number(MAIN_DETAILS.test(b)) - Number(MAIN_DETAILS.test(a))).slice(0, 8)
                 return (
                   <li key={`${f.site}-${f.username}-${i}`} className="min-w-0 rounded-xl p-4" style={{ ...card, borderLeft: `3px solid ${C.oceanLight}` }}>
+                    <div className="flex gap-3">
+                    {f.ids?.image && <Avatar src={f.ids.image} name={f.username} />}
+                    <div className="min-w-0">
                     <div className="truncate text-sm font-bold text-white">{f.site}</div>
                     {isWebUrl(f.url) ? (
                       <a href={f.url} target="_blank" rel="noopener noreferrer" className="block truncate text-xs underline-offset-2 hover:underline" style={{ color: C.oceanLight }}>{f.url}</a>
                     ) : <div className="truncate text-xs">{f.url}</div>}
+                    </div>
+                    </div>
+                    {f.ids?.bio && <p className="mt-2 line-clamp-4 break-words text-xs" title={String(f.ids.bio)}>{String(f.ids.bio)}</p>}
                     {details.length > 0 && (
                       <dl className="mt-3 space-y-1 text-xs">
                         {details.map(([k, v]) => (
@@ -278,6 +312,7 @@ function SearchPage() {
             {found.length > 0 && <p className="mt-4 text-xs">The same username can belong to different people. Check each account before relying on it.</p>}
           </section>
         )}
+        </div>
       </main>
     </div>
   )
