@@ -1,0 +1,25 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`report AI prompts (regression: must match the original route) > exec-summary prompt is stable 1`] = `
+"You are a professional business writer. Based on the following report content, write a concise executive summary in 2–3 paragraphs. Focus on key metrics, findings, and strategic implications. Use clear language suitable for senior stakeholders. Return only the executive summary text:
+
+CONTENT"
+`;
+
+exports[`report AI prompts (regression: must match the original route) > insights prompt is stable 1`] = `
+"You are a business analyst. Analyze the following data and provide 3–5 key insights as clear, actionable bullet points. Each bullet should open with a specific observation followed by its business implication. Start each bullet with a • character. Return only the bullet points:
+
+CONTENT"
+`;
+
+exports[`report AI prompts (regression: must match the original route) > rewrite prompt is stable 1`] = `
+"Rewrite the following text in a formal business tone. Improve clarity, flow, and impact while preserving the original meaning. Return only the rewritten text with no commentary:
+
+CONTENT"
+`;
+
+exports[`report AI prompts (regression: must match the original route) > toc prompt is stable 1`] = `
+"Generate a professional Table of Contents based on the following document structure. Use a clean numbered format. Include the section hierarchy with sub-entries indented. Return only the formatted table of contents:
+
+CONTENT"
+`;

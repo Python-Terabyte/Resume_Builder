@@ -191,7 +191,8 @@ npm start
 - **Accent color**: stored in `localStorage` as hex, converted to `--accent-rgb` CSS var at runtime
 - **PDF zoom**: uses CSS `zoom` property (not `transform: scale`) so multi-page layout dimensions are correct
 - **Auto-save**: triggers 1.5 s after any change; unsaved changes block navigation
-- **Password reset**: OTPs expire in 10 min; rate-limited to 1 request/email/minute; non-existent emails silently succeed to prevent account enumeration
+- **Password reset**: OTPs expire in 10 min, are stored hashed, allow 5 attempts, and are rate-limited per email and IP; a single-use reset token is required to set the new password; non-existent emails silently succeed to prevent account enumeration
+- **Tests**: `npm test` (Vitest), `npm run test:emulator` (needs Java), `npm run test:e2e` (Playwright), `npm run typecheck`, `npm run lint`. See `docs/PHASE0_CHANGES.md`
 
 ---
 

@@ -1,0 +1,112 @@
+name: Linting and testing
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcairo2-dev
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install poetry
+          python -m poetry install --with dev
+
+      - name: Test with Coverage and Pytest (fail if coverage is low)
+        env:
+          COVERAGE_CORE: sysmon
+        run: |
+          poetry run coverage run --source=./maigret -m pytest --reruns 3 --reruns-delay 5 tests
+          poetry run coverage report --fail-under=60
+          poetry run coverage html
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: htmlcov-${{ strategy.job-index }}
+          path: htmlcov
+
+  minimal-install:
+    # Verify a fresh `pip install maigret` succeeds and the test suite
+    # passes WITHOUT the optional [pdf] extra and WITHOUT system cairo.
+    # Catches regressions where core code accidentally grows a hard
+    # dependency on xhtml2pdf / pycairo / libcairo2.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Maigret without [pdf] extra (no libcairo on host)
+        run: |
+          python -m pip install --upgrade pip
+          pip install .
+          pip install pytest pytest-asyncio pytest-rerunfailures pytest-httpserver
+
+      - name: Smoke-check the install
+        run: |
+          python -c "import maigret; from maigret.report import save_pdf_report; print('import OK')"
+          maigret --version
+
+      - name: Run tests without [pdf] extra
+        run: pytest --reruns 3 --reruns-delay 5 tests
+
+      - name: Check that the latest release can use this database
+        # Released versions download data.json from main, so a format change
+        # here breaks them before the next release is out.
+        run: |
+          python -m venv "$RUNNER_TEMP/release"
+          "$RUNNER_TEMP/release/bin/pip" install maigret
+          cd "$RUNNER_TEMP"
+          release/bin/python - "$GITHUB_WORKSPACE/maigret/resources/data.json" <<'EOF'
+          import sys
+          from importlib.metadata import version
+          from maigret.checking import format_payload
+          from maigret.sites import MaigretDatabase
+
+          broken = []
+          sites = MaigretDatabase().load_from_path(sys.argv[1]).sites
+          for site in sites:
+              try:
+                  body = str(format_payload(site.request_payload, "alice"))
+                  assert "{{" not in body, "doubled braces are sent as is"
+              except Exception as e:
+                  broken.append(f"{site.name}: {e!r}")
+          print(f"maigret {version('maigret')}: {len(sites)} sites loaded")
+          sys.exit("\n".join(broken) or 0)
+          EOF

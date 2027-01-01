@@ -10,6 +10,10 @@
 npm run dev     # dev server on :3000
 npm run build   # production build (runs tsc + next build)
 npm run lint    # ESLint check
+npm run typecheck   # tsc --noEmit
+npm test            # Vitest unit + integration (no emulator needed)
+npm run test:emulator  # Firestore emulator tests (needs Java)
+npm run test:e2e    # Playwright smoke tests
 ```
 
 ---
@@ -153,11 +157,22 @@ passwordResets/{email}         ← OTP reset flow (TTL: 10 min)
 ### Password Reset Flow (OTP-based)
 `AuthGate` has 5 modes: `signin` → `signup` | `forgot` → `verify-code` → `new-password`
 
-1. `forgot` — POST `/api/auth/forgot-password`: generates 6-digit code, stores in `passwordResets/{email}` (10 min TTL), sends via Resend
-2. `verify-code` — POST `/api/auth/verify-reset-code`: checks code, marks `verified: true`
-3. `new-password` — POST `/api/auth/reset-password`: calls `adminAuth().updateUser()`, deletes Firestore doc
-- Rate limited: 1 code request per email per minute
-- Non-existent emails silently succeed (prevents account enumeration)
+1. `forgot` — POST `/api/auth/forgot-password`: CSPRNG 6-digit code, stored only as a keyed HMAC in `passwordResets/{hmac(email)}` (10 min TTL), sent via Resend
+2. `verify-code` — POST `/api/auth/verify-reset-code`: max 5 attempts, then the session is destroyed; on success returns a single-use `resetToken`
+3. `new-password` — POST `/api/auth/reset-password`: requires email + `resetToken` + password (8–128 chars); updates Firebase password, marks email verified, revokes refresh tokens
+- Rate limited per email and per IP (see `src/lib/security/ratelimit.ts`); limits apply identically to unknown emails (no enumeration)
+- Non-existent emails silently succeed
+
+### Email verification
+- Signup creates `emailVerified: false` users and emails a 24 h single-use link → `GET /api/auth/verify-email?token=…` → redirects to `/login?verified=1|0`
+- Sign-in is NOT blocked for unverified users; invitation auto-accept (`autoAcceptPendingInvitations`) requires a verified email
+- Google sign-in requires `email_verified`; linking to an unverified password account invalidates that account's password
+
+### Security foundations (`src/lib/security/`, app-independent — keep it free of BrandFox models/UI)
+- `guard.ts` — `getSessionUser`, `readJsonBody` (size-capped), `enforceRateLimits`, `isEmailVerified`. Use in every new route
+- `ratelimit.ts` — `RateLimitStore` interface; Firestore backend by default; swap with `setRateLimitStore()`
+- `crypto.ts`, `validation.ts`, `redact.ts`
+- Details and manual steps: `docs/PHASE0_CHANGES.md`; roadmap: `docs/AI_GATEWAY_ARCHITECTURE_AUDIT.md`
 
 ---
 
@@ -233,7 +248,10 @@ RESEND_FROM=                 # e.g. "BrandFox <noreply@bfox.pro>" — domain mus
 CONTACT_EMAIL=               # inbox that receives contact form submissions
 
 # Anthropic AI (Report Builder — Phase 4 AI features)
-ANTHROPIC_API_KEY=           # from console.anthropic.com → API Keys
+ANTHROPIC_API_KEY=           # from console.anthropic.com → API Keys (platform-managed key, Report Builder AI)
+AI_RATE_LIMIT_PER_MIN=       # optional, default 10 per user (0 disables)
+AI_RATE_LIMIT_PER_DAY=       # optional, default 100 per user
+AI_GLOBAL_DAILY_LIMIT=       # optional, default 2000 all users
 ```
 
 ---
