@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import Link from 'next/link'
@@ -17,9 +17,17 @@ export default function AuthGate() {
   const [code, setCode] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  // Single-use token issued after the emailed code is verified; required to set a new password.
+  const [resetToken, setResetToken] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    const v = new URLSearchParams(window.location.search).get('verified')
+    if (v === '1') setInfo('Email verified. You can now sign in.')
+    else if (v === '0') setError('That verification link is invalid or has expired.')
+  }, [])
 
   function resetFlow(nextMode: Mode) {
     setError(null)
@@ -72,23 +80,25 @@ export default function AuthGate() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: emailAddr, code: otp.trim() }),
     })
-    const data = await res.json() as { ok?: boolean; error?: string }
-    if (!res.ok) throw new Error(data.error ?? 'Verification failed.')
+    const data = await res.json() as { ok?: boolean; error?: string; resetToken?: string }
+    if (!res.ok || !data.resetToken) throw new Error(data.error ?? 'Verification failed.')
+    setResetToken(data.resetToken)
     setInfo(null)
     setMode('new-password')
   }
 
   async function resetPassword(emailAddr: string, pwd: string, confirm: string) {
-    if (pwd.length < 6) throw new Error('Password must be at least 6 characters.')
+    if (pwd.length < 8) throw new Error('Password must be at least 8 characters.')
     if (pwd !== confirm) throw new Error('Passwords do not match.')
     const res = await fetch('/api/auth/reset-password', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: emailAddr, newPassword: pwd }),
+      body: JSON.stringify({ email: emailAddr, newPassword: pwd, resetToken }),
     })
     const data = await res.json() as { ok?: boolean; error?: string }
     if (!res.ok) throw new Error(data.error ?? 'Password reset failed.')
     setInfo('Password updated! You can now sign in.')
+    setResetToken('')
     setMode('signin')
     setPassword('')
   }
@@ -195,7 +205,7 @@ export default function AuthGate() {
               <input
                 type="password"
                 required
-                minLength={6}
+                minLength={mode === 'signup' ? 8 : 6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
@@ -238,7 +248,7 @@ export default function AuthGate() {
                 <input
                   type="password"
                   required
-                  minLength={6}
+                  minLength={8}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="••••••••"
@@ -249,7 +259,7 @@ export default function AuthGate() {
                 <input
                   type="password"
                   required
-                  minLength={6}
+                  minLength={8}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="••••••••"

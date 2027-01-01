@@ -6951,11 +6951,17 @@ function useAI() {
       const reader = res.body!.getReader()
       const decoder = new TextDecoder()
       let full = ''
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        full += decoder.decode(value, { stream: true })
-        setResult(full)
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          full += decoder.decode(value, { stream: true })
+          setResult(full)
+        }
+      } catch (readErr) {
+        if ((readErr as Error).name === 'AbortError') throw readErr
+        // Server errors the stream on provider failure: never present a truncated result as complete.
+        throw new Error('The AI response was interrupted. Please try again.')
       }
       setStatus('done')
     } catch (e: unknown) {
