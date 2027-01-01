@@ -17,13 +17,14 @@ import json
 import math
 from configparser import ConfigParser
 import queue
+import re
 
 import platformdirs
 import secrets
 import uuid
 from urllib.parse import urlparse
 from datetime import datetime
-from threading import Thread
+from threading import Lock, Thread
 from typing import Any, Dict
 import maigret
 import maigret.settings
@@ -51,6 +52,59 @@ job_results = {}
 # ponytail: in-memory, single-process. Entries are dropped when their SSE stream
 # ends; a stream that's never consumed lingers — fine for a local tool.
 live_jobs: Dict[str, Any] = {}
+
+
+# A background scan keeps running with no browser attached. At most this many
+# run at once; one all-sites scan already keeps a small server busy.
+MAX_BACKGROUND_SCANS = 3
+# Events per /events reply, so a reply stays small on a scan with many hits.
+EVENTS_PAGE = 500
+
+
+class EventLog:
+    """Event sink of a background scan, read by polling instead of SSE.
+
+    Takes the same put() calls as the SSE queue but keeps the events, so a
+    browser can ask again after a lost connection or come back later. Progress
+    events come once per site, so only the latest one is kept.
+    """
+
+    def __init__(self):
+        self._lock = Lock()
+        self._events = []
+        self._progress = {'checked': 0, 'total': 0}
+
+    def put(self, event):
+        with self._lock:
+            if event['type'] == 'progress':
+                self._progress = {k: event[k] for k in ('checked', 'total')}
+                return
+            if event['type'] == 'start':
+                self._progress = {'checked': 0, 'total': event['total']}
+            self._events.append(event)
+
+    def page(self, after):
+        with self._lock:
+            events = self._events[after : after + EVENTS_PAGE]
+            following = after + len(events)
+            return {
+                'events': events,
+                'next': following,
+                'more': following < len(self._events),
+                'progress': self._progress,
+            }
+
+    def save(self, path):
+        with self._lock, open(path, 'w', encoding='utf-8') as f:
+            json.dump({'events': self._events, 'progress': self._progress}, f)
+
+    @classmethod
+    def load(cls, path):
+        log = cls()
+        with open(path, encoding='utf-8') as f:
+            saved = json.load(f)
+        log._events, log._progress = saved['events'], saved['progress']
+        return log
 
 
 class StreamNotify:
@@ -703,6 +757,26 @@ async def _stream_search(job, usernames, options):
     return general_results
 
 
+def _done_event(result):
+    """The last event of a live scan, with the report files it produced."""
+    event = {'type': 'done', 'redirect': f"/results/{result['session_folder']}"}
+    if 'graph_file' in result:
+        event['graph'] = os.path.basename(result['graph_file'])
+    if 'individual_reports' in result:
+        event['reports'] = [
+            {
+                'username': report['username'],
+                'files': [
+                    os.path.basename(report[key])
+                    for key in ('pdf_file', 'html_file', 'csv_file', 'json_file')
+                    if report[key]
+                ],
+            }
+            for report in result['individual_reports']
+        ]
+    return event
+
+
 def run_stream_job(job_id, usernames, options):
     started_at = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     job = live_jobs[job_id]
@@ -722,13 +796,15 @@ def run_stream_job(job_id, usernames, options):
     # Same report files + results page as the classic /search flow, so the
     # live graph is a progress view, not a replacement for the report.
     done_event = {'type': 'done'}
+    if general_results and job.get('background'):
+        job['queue'].put({'type': 'reporting'})
     if general_results:
         try:
             job_results[job_id] = build_reports(
                 general_results, usernames, job_id, proxy=options.get('proxy')
             )
             job_results[job_id]['started_at'] = started_at
-            done_event['redirect'] = f"/results/search_{job_id}"
+            done_event = _done_event(job_results[job_id])
         except Exception as e:
             logging.error(f"Error building reports for live scan {job_id}: {str(e)}")
             # The browser is told the scan is done either way, so without this
@@ -737,14 +813,27 @@ def run_stream_job(job_id, usernames, options):
             done_event['error'] = str(e)
     job['done_event'] = done_event
     job['queue'].put(done_event)
+    if job.get('background'):
+        # Finished scans are read back from disk, also after a restart.
+        try:
+            folder = os.path.join(ensure_reports_folder(), f"search_{job_id}")
+            os.makedirs(folder, exist_ok=True)
+            job['queue'].save(os.path.join(folder, 'events.json'))
+        except OSError as e:
+            # Keep the job in memory: that is the only copy of the events.
+            logging.error(f"Could not save events of scan {job_id}: {e}")
+            return
     if job.get('stream_disconnected'):
         live_jobs.pop(job_id, None)
 
 
-def start_live_job(usernames, options):
+def start_live_job(usernames, options, background=False):
     job_id = uuid.uuid4().hex
     live_jobs[job_id] = {
-        'queue': queue.Queue(),
+        'queue': EventLog() if background else queue.Queue(),
+        'background': background,
+        # Nobody is attached to a background job: the worker retires it.
+        'stream_disconnected': background,
         'cancelled': False,
         'loop': None,
         'task': None,
@@ -759,22 +848,47 @@ def scan_start():
     if not usernames:
         return {'error': 'At least one username is required'}, 400
 
+    background = 'background' in request.form
+    if background:
+        running = [
+            job
+            for job in list(live_jobs.values())
+            if job.get('background') and not job.get('done_event')
+        ]
+        if len(running) >= MAX_BACKGROUND_SCANS:
+            return {'error': 'Too many scans are running'}, 429
+
     options = parse_search_options(request.form)
-    job_id = start_live_job(usernames, options)
+    job_id = start_live_job(usernames, options, background=background)
     return {'job_id': job_id}
+
+
+@app.route('/api/scan/<job_id>/events')
+def scan_events(job_id):
+    """Events of a background scan from position `after` on."""
+    if not re.fullmatch(r'[0-9a-f]{32}', job_id):
+        return {'error': 'unknown job'}, 404
+    after = max(request.args.get('after', 0, type=int), 0)
+    job = live_jobs.get(job_id)
+    if job and job.get('background'):
+        return job['queue'].page(after)
+    path = os.path.join(app.config['REPORTS_FOLDER'], f"search_{job_id}", 'events.json')
+    try:
+        return EventLog.load(path).page(after)
+    except (OSError, ValueError, KeyError):
+        return {'error': 'unknown job'}, 404
 
 
 @app.route('/api/scan/<job_id>/stream')
 def scan_stream(job_id):
     job = live_jobs.get(job_id)
+    if job and job.get('background'):
+        return "Background job: read /events", 404
     if not job:
         result = job_results.get(job_id)
         if result and result.get('status') == 'completed':
             # The worker may have finished while the browser was disconnected.
-            event = {
-                'type': 'done',
-                'redirect': f"/results/{result['session_folder']}",
-            }
+            event = _done_event(result)
             return Response(
                 f"data: {json.dumps(event)}\n\n", mimetype='text/event-stream'
             )

@@ -112,5 +112,11 @@ def test_live_job_redirects_to_available_reports_without_pdf(isolated_web, monke
     web.live_jobs['live'] = job
     web.run_stream_job('live', ['alice'], {})
     event = events.get_nowait()
-    assert event == {'type': 'done', 'redirect': '/results/search_live'}
+    assert event['type'] == 'done'
+    assert event['redirect'] == '/results/search_live'
+    assert event['reports'][0]['files'] == [
+        'report_alice.html',
+        'report_alice.csv',
+        'report_alice.json',
+    ]
     assert web.job_results['live']['status'] == 'completed'

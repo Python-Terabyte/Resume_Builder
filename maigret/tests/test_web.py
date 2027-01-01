@@ -502,6 +502,13 @@ def test_live_scan_streams_found_and_done(client, web_app, monkeypatch):
     # browser a redirect to the results page that shows them.
     done_event = next(e for e in events if e['type'] == 'done')
     assert done_event['redirect'] == f'/results/search_{job_id}'
+    assert done_event['graph'] == 'combined_graph.html'
+    assert done_event['reports'] == [
+        {
+            'username': 'soxoj',
+            'files': [f'report_soxoj.{ext}' for ext in ('pdf', 'html', 'csv', 'json')],
+        }
+    ]
 
     result = web_app.job_results[job_id]
     assert result['status'] == 'completed'
